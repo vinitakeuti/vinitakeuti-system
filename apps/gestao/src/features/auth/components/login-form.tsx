@@ -9,15 +9,18 @@ const messages = {
   credenciais: "E-mail ou senha inválidos.",
 } as const;
 
-export function LoginForm({ portal, error }: { portal: SessionAudience; error?: string }) {
+export function LoginForm({ portal, error, returnTo }: { portal: SessionAudience; error?: string; returnTo?: string | null }) {
   const client = portal === "client";
   const greeting = client
     ? { title: "Que bom ter você aqui.", description: "Este é o seu espaço para acompanhar cada etapa com mais clareza e tranquilidade." }
-    : { title: "Bem-vindo de volta.", description: "Um espaço para transformar ideias em soluções digitais com clareza e intenção." };
+    : returnTo
+      ? { title: "Entre para autorizar.", description: "Um aplicativo pediu acesso à gestão. Entre com a sua conta para revisar o pedido." }
+      : { title: "Bem-vindo de volta.", description: "Um espaço para transformar ideias em soluções digitais com clareza e intenção." };
   const message = error && error in messages ? messages[error as keyof typeof messages] : null;
 
   return <AuthFrame portal={portal} title={greeting.title} description={greeting.description}>
     <form className="auth-form" action={loginAction}>
+      {returnTo ? <input type="hidden" name="voltar" value={returnTo} /> : null}
       <label>E-mail<input name="email" type="email" autoComplete="username" inputMode="email" maxLength={254} required /></label>
       <div className="auth-field">
         <div className="auth-field-head"><label htmlFor="login-password">Senha</label><Link className="auth-link" href="/esqueci-senha">Esqueci minha senha</Link></div>

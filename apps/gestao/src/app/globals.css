@@ -5889,6 +5889,48 @@ body.sidebar-collapsed .workspace {
   border: 1px solid var(--danger-border);
   border-radius: var(--radius-sm);
 }
+/* Autorização OAuth: o pedido do aplicativo em linhas, a nota de segurança e as duas decisões lado a lado. */
+.auth-consent-facts {
+  display: grid;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.auth-consent-facts > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.auth-consent-facts dt {
+  padding-top: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0;
+}
+.auth-consent-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.auth-consent-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.auth-consent-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.auth-consent-actions button {
+  width: 100%;
+}
 .auth-footer {
   display: grid;
   gap: 5px;
@@ -15697,6 +15739,65 @@ body .chat .sidebar-toggle.sidebar-toggle-header b {
   font-family: var(--font-code);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+/* Aplicativos autorizados por OAuth: uma linha por autorização, com o último uso e a revogação à direita. */
+.ai-grants {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ai-grants > b {
+  font-size: var(--text-sm);
+  font-weight: 620;
+}
+.ai-grants > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.ai-grants ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.ai-grants li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ai-grants li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ai-grants li span {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.ai-grants li small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.ai-grants form {
+  flex: none;
+}
+.ai-grants .integration-disconnect {
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .ai-grants li {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
 }
 .ai-copy {
   display: flex;

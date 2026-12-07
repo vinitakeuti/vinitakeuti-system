@@ -4,7 +4,7 @@ import { UserRole } from "@prisma/client";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { portalForRequest } from "@/features/auth/services/auth-host";
+import { portalForRequest, safeReturnPath } from "@/features/auth/services/auth-host";
 import { createAuthenticatedSession, destroyAuthenticatedSession, getAuthenticatedUser, isManagementRole } from "@/features/auth/services/auth-session";
 import { hashPassword, verifyPassword } from "@/features/auth/services/passwords";
 import { isAuthSecretConfigured } from "@/features/auth/services/session-token";
@@ -17,8 +17,8 @@ const LOCAL_TEST_ACCOUNT = {
   password: "Teste@Gestao2026",
 };
 
-function loginRedirect(error: LoginError): never {
-  redirect(`/entrar?erro=${error}`);
+function loginRedirect(error: LoginError, returnTo: string | null = null): never {
+  redirect(`/entrar?${new URLSearchParams({ erro: error, ...(returnTo ? { voltar: returnTo } : {}) })}`);
 }
 
 function formText(formData: FormData, name: string, maxLength: number) {
@@ -47,8 +47,9 @@ export async function loginAction(formData: FormData) {
 
   const email = formText(formData, "email", 254).toLowerCase();
   const password = passwordText(formData);
-  if (!email || !password) loginRedirect("credenciais");
-  if (!isAuthSecretConfigured()) loginRedirect("configuracao");
+  const returnTo = portal === "management" ? safeReturnPath(formData.get("voltar")) : null;
+  if (!email || !password) loginRedirect("credenciais", returnTo);
+  if (!isAuthSecretConfigured()) loginRedirect("configuracao", returnTo);
 
   await ensureLocalTestAccount();
   const user = await prisma.user.findUnique({
@@ -57,13 +58,13 @@ export async function loginAction(formData: FormData) {
   });
   if (!user || !user.isActive || !(await verifyPassword(password, user.passwordHash))) {
     await logEvent({ level: "warning", event: "auth.login.failed", message: !user ? "Login com e-mail não cadastrado." : !user.isActive ? "Login de conta desativada." : "Login com senha incorreta.", actorEmail: email });
-    loginRedirect("credenciais");
+    loginRedirect("credenciais", returnTo);
   }
 
   const allowsPortal = portal === "management" ? isManagementRole(user.role) : user.role === UserRole.CLIENT && Boolean(user.clientId);
   if (!allowsPortal) {
     await logEvent({ level: "warning", event: "auth.login.denied", message: `Conta sem acesso a este portal (${user.role}).`, actorEmail: user.email });
-    loginRedirect("acesso");
+    loginRedirect("acesso", returnTo);
   }
 
   await prisma.$transaction([
@@ -73,7 +74,7 @@ export async function loginAction(formData: FormData) {
   await createAuthenticatedSession(user);
   await logEvent({ event: "auth.login.success", message: `Login de ${user.name}.`, actorEmail: user.email, metadata: { role: user.role } });
   // Senha provisória (enviada por e-mail): o cliente cria a senha dele antes de usar o portal.
-  redirect(portal === "client" && user.mustChangePassword ? "/configuracoes?senha=provisoria" : "/");
+  redirect(portal === "client" && user.mustChangePassword ? "/configuracoes?senha=provisoria" : returnTo ?? "/");
 }
 
 export async function logoutAction() {

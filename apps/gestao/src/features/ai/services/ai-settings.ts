@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret, hashToken } from "@/lib/crypto";
 import { AI_PROVIDERS, aiProviderBaseUrl, createAiProvider, isAiProviderId, listAiModels, type AiProviderId } from "@/lib/integrations/ai/providers";
 import { AiProviderError } from "@/lib/integrations/ai/types";
 import { parseUsd } from "@/features/ai/services/ai-costs";
+import { verifyOAuthAccessToken } from "@/features/ai/services/oauth-server";
 
 /**
  * Configuração da IA (Integrações). A chave do provedor fica criptografada e nunca volta para a tela; o token de
@@ -19,7 +20,7 @@ const SETTINGS_ID = "default";
 export async function getAiSettingsView() {
   return prisma.aiSettings.findUnique({
     where: { id: SETTINGS_ID },
-    select: { isActive: true, provider: true, baseUrl: true, model: true, attendanceModel: true, documentModel: true, quoteModel: true, modelPrices: true, keyHint: true, channels: true, ownerPhones: true, requireConfirmation: true, instructions: true, serviceInstructions: true, whatsappAttendance: true, assistantName: true, dailyRunLimit: true, inputPriceMicros: true, outputPriceMicros: true, usdBrlCents: true, externalTokenHint: true, claudeTokenHint: true, claudeTokenUsedAt: true, lastCheckedAt: true, lastError: true, updatedAt: true },
+    select: { isActive: true, provider: true, baseUrl: true, model: true, attendanceModel: true, documentModel: true, quoteModel: true, modelPrices: true, keyHint: true, channels: true, ownerPhones: true, requireConfirmation: true, instructions: true, serviceInstructions: true, whatsappAttendance: true, assistantName: true, dailyRunLimit: true, inputPriceMicros: true, outputPriceMicros: true, usdBrlCents: true, externalTokenHint: true, lastCheckedAt: true, lastError: true, updatedAt: true },
   });
 }
 
@@ -250,18 +251,6 @@ export async function revokeExternalToken() {
   await prisma.aiSettings.updateMany({ where: { id: SETTINGS_ID }, data: { externalTokenHash: null, externalTokenHint: null } });
 }
 
-/** Gera um token novo para o conector do Claude (substitui o anterior) e o devolve uma única vez. */
-export async function rotateClaudeToken() {
-  const token = `vrc_${randomBytes(32).toString("base64url")}`;
-  const data = { claudeTokenHash: hashToken(token), claudeTokenHint: token.slice(-4), claudeTokenUsedAt: null };
-  await prisma.aiSettings.upsert({ where: { id: SETTINGS_ID }, create: { id: SETTINGS_ID, ...data }, update: data });
-  return token;
-}
-
-export async function revokeClaudeToken() {
-  await prisma.aiSettings.updateMany({ where: { id: SETTINGS_ID }, data: { claudeTokenHash: null, claudeTokenHint: null, claudeTokenUsedAt: null } });
-}
-
 function bearerToken(header: string | null) {
   return header?.match(/^Bearer\s+(\S{20,200})$/i)?.[1] ?? null;
 }
@@ -281,23 +270,19 @@ export async function verifyExternalToken(header: string | null) {
   return sameHash(settings?.externalTokenHash, token);
 }
 
-/** Último uso do token do Claude gravado no máximo a cada 5 minutos, para não escrever no banco a cada chamada. */
-const CLAUDE_USE_INTERVAL_MS = 5 * 60 * 1000;
-
 /**
- * Quem chama o servidor MCP: o conector do Claude (token próprio) ou um agente com o token de integrações.
- * Devolve null quando nenhum dos dois confere.
+ * Quem chama o servidor MCP: um aplicativo autorizado por OAuth (o conector do Claude) ou um agente com o token de
+ * acesso externo no cabeçalho. Devolve null quando o token não vale.
  */
 export async function verifyMcpToken(header: string | null): Promise<"claude" | "external" | null> {
   const token = bearerToken(header);
   if (!token) return null;
-  const settings = await prisma.aiSettings.findUnique({ where: { id: SETTINGS_ID }, select: { externalTokenHash: true, claudeTokenHash: true, claudeTokenUsedAt: true } });
-  if (sameHash(settings?.claudeTokenHash, token)) {
-    const now = new Date();
-    if (!settings?.claudeTokenUsedAt || now.getTime() - settings.claudeTokenUsedAt.getTime() > CLAUDE_USE_INTERVAL_MS) await prisma.aiSettings.updateMany({ where: { id: SETTINGS_ID }, data: { claudeTokenUsedAt: now } });
-    return "claude";
+  if (token.startsWith("vra_")) {
+    const access = await verifyOAuthAccessToken(token);
+    if (!access) return null;
+    return /claude/i.test(access.clientName) ? "claude" : "external";
   }
-  return sameHash(settings?.externalTokenHash, token) ? "external" : null;
+  return (await verifyExternalToken(header)) ? "external" : null;
 }
 
 export const providerOptions = Object.entries(AI_PROVIDERS).map(([id, info]) => ({ id, label: info.label, baseUrl: info.baseUrl, keyHint: info.keyHint, modelHint: info.modelHint }));

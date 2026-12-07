@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireManagementUser } from "@/features/auth/services/auth-session";
 import { prisma } from "@/lib/prisma";
 import { logEvent } from "@/features/system-logs/services/system-log";
-import { AI_INSTRUCTIONS_MAX, disableAi, listModelsForKey, revokeClaudeToken, revokeExternalToken, rotateClaudeToken, rotateExternalToken, saveAiConnection, saveAiContext, saveAiRules, testAiConnection } from "@/features/ai/services/ai-settings";
+import { AI_INSTRUCTIONS_MAX, disableAi, listModelsForKey, revokeExternalToken, rotateExternalToken, saveAiConnection, saveAiContext, saveAiRules, testAiConnection } from "@/features/ai/services/ai-settings";
 import type { AiModelInfo } from "@/lib/integrations/ai/types";
 
 /** Ações do painel de IA em Integrações. */
@@ -90,23 +90,6 @@ export async function revokeExternalTokenAction() {
   await revokeExternalToken();
   await logEvent({ level: "warning", event: "ai.token.revoked", message: "Token de acesso externo da IA revogado.", actorEmail: user.email });
   done("acesso", { aviso: "token-revogado" });
-}
-
-/** Gera o token do conector do Claude e o devolve uma vez para a tela. */
-export async function rotateClaudeTokenAction(previous: TokenState): Promise<TokenState> {
-  void previous;
-  const user = await requireManagementUser();
-  const token = await rotateClaudeToken();
-  await logEvent({ level: "warning", event: "ai.claude-token.rotated", message: "Token do conector do Claude gerado (o anterior deixou de valer).", actorEmail: user.email });
-  revalidatePath("/integracoes/ia");
-  return { token, error: null };
-}
-
-export async function revokeClaudeTokenAction() {
-  const user = await requireManagementUser();
-  await revokeClaudeToken();
-  await logEvent({ level: "warning", event: "ai.claude-token.revoked", message: "Token do conector do Claude revogado.", actorEmail: user.email });
-  done("acesso", { aviso: "token-claude-revogado" });
 }
 
 /** Renomeia uma conversa com a Eliza (o título do histórico). O título automático só é gerado quando ainda não há um. */

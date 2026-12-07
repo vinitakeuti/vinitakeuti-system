@@ -56,3 +56,12 @@ export function clientPortalUrl() {
 export function managementUrl(path = "") {
   return `https://${configuredHost("MANAGEMENT_HOST", "gestao.viniciusriudi.com")}${path}`;
 }
+
+/**
+ * Destino depois do login vindo da URL (?voltar=): só caminhos internos da autorização OAuth, para não virar
+ * redirecionamento aberto. Devolve null para qualquer outro valor.
+ */
+export function safeReturnPath(value: unknown) {
+  if (typeof value !== "string" || value.length > 4000) return null;
+  return /^\/oauth\/[a-z-]+(\?[^\s#]*)?$/.test(value) ? value : null;
+}

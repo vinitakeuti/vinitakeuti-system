@@ -6,6 +6,8 @@ import { isForgedServerAction } from "@/lib/server-action-guard";
 
 /** Rotas sem sessão: saúde, webhooks, as entradas da IA (site público; MCP e mensagens com token próprio) e o widget do site. */
 const publicApiPaths = new Set(["/api/health", "/api/webhooks/asaas", "/api/ia/site", "/api/ia/site/inicio", "/api/ia/mcp", "/api/ia/mensagens", "/widget/atendimento.js"]);
+/** OAuth do conector MCP: metadados de descoberta, registro, token e revogação respondem sem sessão (a tela de autorização exige login). */
+const isOAuthPublicPath = (path: string) => path.startsWith("/.well-known/") || path.startsWith("/api/oauth/");
 /** Páginas do portal do cliente: no domínio de clientes, "/pagamentos" é servido por "/portal/pagamentos". */
 const clientPortalPages = new Set(["/", "/projetos", "/servicos", "/pagamentos", "/documentos", "/configuracoes"]);
 /** Telas de acesso, abertas sem sessão nos dois portais. "Esqueci minha senha" e a nova senha continuam abertas com sessão. */
@@ -17,7 +19,10 @@ function isPortalRoute(path: string) {
 
 function loginResponse(request: NextRequest, isApiRequest: boolean, clearCookie = false) {
   if (isApiRequest) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
-  const response = NextResponse.redirect(new URL("/entrar", request.url));
+  const login = new URL("/entrar", request.url);
+  // A autorização de um aplicativo (OAuth) volta para a mesma tela depois do login, com o pedido intacto.
+  if (request.nextUrl.pathname.startsWith("/oauth/")) login.searchParams.set("voltar", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+  const response = NextResponse.redirect(login);
   if (clearCookie) response.cookies.delete(AUTH_SESSION_COOKIE);
   return response;
 }
@@ -47,7 +52,7 @@ export async function proxy(request: NextRequest) {
 
   const isLogin = path === "/entrar";
   const isAuthPage = authPages.has(path);
-  const isPublicApi = publicApiPaths.has(path);
+  const isPublicApi = publicApiPaths.has(path) || isOAuthPublicPath(path);
   if (isPublicApi) return NextResponse.next();
 
   // O domínio de clientes só serve as telas de acesso, as páginas do portal e a API do portal; o restante da aplicação (gestão

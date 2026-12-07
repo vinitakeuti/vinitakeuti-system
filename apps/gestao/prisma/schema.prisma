@@ -174,6 +174,8 @@ model User {
   client       Client?       @relation(fields: [clientId], references: [id], onDelete: Cascade)
   sessions     AuthSession[]
   passwordResets PasswordResetToken[]
+  oauthGrants  OAuthGrant[]
+  oauthCodes   OAuthCode[]
 
   @@index([role, isActive])
   @@index([clientId, isActive])
@@ -195,6 +197,74 @@ model AuthSession {
 
 /// Pedidos de "Esqueci minha senha". O link enviado por e-mail leva o token; aqui fica só o hash SHA-256 dele.
 /// Vale 30 minutos e uma única vez; ao redefinir, os outros pedidos do usuário e as sessões abertas são apagados.
+/// Aplicativo registrado no servidor OAuth do conector MCP (registro dinâmico, RFC 7591). O Claude registra um a cada
+/// conexão; registros que nunca viraram autorização são apagados depois de um dia.
+model OAuthClient {
+  id               String       @id @default(cuid())
+  clientId         String       @unique
+  /// Só em clientes confidenciais; o Claude se registra como cliente público (sem segredo, com PKCE).
+  clientSecretHash String?
+  name             String
+  redirectUris     String[]
+  createdAt        DateTime     @default(now())
+  grants           OAuthGrant[]
+  codes            OAuthCode[]
+
+  @@index([createdAt])
+}
+
+/// Autorização dada na tela de consentimento. Vale enquanto o token de renovação estiver ativo; revogar apaga a
+/// autorização e todos os tokens dela.
+model OAuthGrant {
+  id         String       @id @default(cuid())
+  clientId   String
+  userId     String
+  scope      String
+  createdAt  DateTime     @default(now())
+  lastUsedAt DateTime?
+  client     OAuthClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokens     OAuthToken[]
+
+  @@index([clientId])
+  @@index([userId, createdAt])
+}
+
+/// Código de autorização (uso único, 5 minutos), trocado por tokens com a prova PKCE.
+model OAuthCode {
+  id            String      @id @default(cuid())
+  codeHash      String      @unique
+  clientId      String
+  userId        String
+  redirectUri   String
+  codeChallenge String
+  scope         String
+  expiresAt     DateTime
+  createdAt     DateTime    @default(now())
+  client        OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Token de acesso (1 hora) ou de renovação (90 dias, trocado a cada uso). Só o hash fica no banco.
+model OAuthToken {
+  id        String     @id @default(cuid())
+  grantId   String
+  /// "access" ou "refresh".
+  kind      String
+  tokenHash String     @unique
+  expiresAt DateTime
+  /// Renovação já usada: guardada por um dia para reconhecer reuso (sinal de token vazado).
+  rotatedAt DateTime?
+  createdAt DateTime   @default(now())
+  grant     OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId, kind, expiresAt])
+}
+
 model PasswordResetToken {
   id        String    @id @default(cuid())
   userId    String
@@ -1129,10 +1199,6 @@ model AiSettings {
   modelPrices         Json?
   externalTokenHash   String?
   externalTokenHint   String?
-  /// Token próprio do conector do Claude (MCP), separado do token de integrações (WhatsApp).
-  claudeTokenHash     String?
-  claudeTokenHint     String?
-  claudeTokenUsedAt   DateTime?
   lastCheckedAt       DateTime?
   lastError           String?
   updatedAt           DateTime  @updatedAt

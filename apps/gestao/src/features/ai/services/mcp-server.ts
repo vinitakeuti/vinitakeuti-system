@@ -7,11 +7,11 @@ import { openConversation } from "@/features/ai/services/conversations";
 
 /**
  * Servidor MCP (Model Context Protocol) das ferramentas da gestão, por HTTP (JSON-RPC, sem sessão). O conector do Claude
- * (token próprio) e outros agentes (token de Integrações) usam as ferramentas do escopo "owner", as mesmas da Eliza.
+ * (OAuth) e outros agentes (OAuth ou token de acesso externo) usam as ferramentas do escopo "owner", as mesmas da Eliza.
  * A confirmação fica com o cliente MCP; toda chamada entra na auditoria da IA.
  */
 
-/** Quem está chamando: o conector do Claude ou outro agente com o token de Integrações. */
+/** Quem está chamando: o conector do Claude (aplicativo OAuth com "Claude" no nome) ou outro agente. */
 export type McpCaller = "claude" | "external";
 
 type JsonRpcRequest = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };

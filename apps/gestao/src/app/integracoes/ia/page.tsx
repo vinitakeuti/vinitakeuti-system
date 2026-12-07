@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AppSidebar } from "@/components/app-sidebar";
 import { IntegrationHeader } from "@/features/integrations/components/integration-header";
 import { getAiSettingsView } from "@/features/ai/services/ai-settings";
+import { listOAuthGrants } from "@/features/ai/services/oauth-server";
 import { AiAccessPanel, AiActivityPanel, AiConnectionPanel, AiContextPanel, AiRulesPanel, aiIsConnected, aiProviderLabel } from "@/features/ai/components/ai-settings-panel";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,8 @@ const notices: Record<string, string> = {
   regras: "Canais e regras salvos.",
   contexto: "Contexto salvo. Vale a partir da próxima mensagem.",
   "token-revogado": "Token de acesso externo revogado.",
-  "token-claude-revogado": "Token do conector do Claude revogado. O Claude deixa de acessar a gestão até receber um token novo.",
+  "oauth-revogado": "Acesso revogado. O aplicativo deixa de acessar a gestão até ser autorizado de novo.",
+  "oauth-inexistente": "Esta autorização já não existia.",
 };
 
 type AiPageProps = { searchParams: Promise<{ aba?: string; escopo?: string; aviso?: string; erro?: string; cursor?: string; resultado?: string; tarefa?: string }> };
@@ -35,7 +37,7 @@ export default async function AiIntegrationPage({ searchParams }: AiPageProps) {
     {tab === "conexao" ? <AiConnectionPanel settings={settings} task={params.tarefa} /> : null}
     {tab === "contexto" ? <AiContextPanel settings={settings} /> : null}
     {tab === "regras" ? <AiRulesPanel settings={settings} /> : null}
-    {tab === "acesso" ? <AiAccessPanel settings={settings} /> : null}
+    {tab === "acesso" ? <AiAccessPanel settings={settings} grants={await listOAuthGrants()} /> : null}
     {tab === "atividade" ? <AiActivityPanel settings={settings} scope={params.escopo === "atendimento" ? "atendimento" : "gestao"} cursor={params.cursor} /> : null}
   </section></div></main>;
 }
