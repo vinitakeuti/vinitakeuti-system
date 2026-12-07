@@ -221,7 +221,7 @@ export function EventForm({ clients, event, defaultDay, settings, view }: { clie
         <label>Fim<input name="end" type="time" required defaultValue={end} /></label>
       </div>
       <label className="settings-form-wide">Cliente<select name="clientId" className="ai-select" defaultValue={event?.clientId ?? ""}><option value="">Nenhum</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}{client.company ? ` · ${client.company}` : ""}</option>)}</select></label>
-      <label className="settings-form-wide">Local ou link<input name="location" maxLength={300} defaultValue={event?.location ?? (event ? "" : settings.meetingFormat ?? "")} placeholder="Endereço, link do Meet ou 'por telefone'" /></label>
+      <label className="settings-form-wide">Local ou link<input name="location" maxLength={300} defaultValue={event?.location ?? ""} placeholder="Endereço, link do Meet ou 'por telefone'" /></label>
       <label className="settings-form-wide">Descrição<textarea name="description" rows={3} maxLength={4000} defaultValue={event?.description ?? ""} placeholder="Pauta, o que levar, observações…" /></label>
       <div className="settings-form-actions agenda-form-actions"><PendingButton className="primary-action">{event ? "Salvar" : "Criar evento"}</PendingButton><Link className="text-link" href={`/agenda?${view}${event ? `&evento=${event.id}` : ""}`} scroll={false}>Cancelar</Link></div>
     </form>
@@ -247,7 +247,7 @@ export function AvailabilityPanel({ settings, preview }: { settings: AgendaSetti
           <label>Antecedência mínima (horas)<input name="minNoticeHours" type="number" min={0} max={336} required defaultValue={settings.minNoticeHours} /></label>
           <label>Até quantos dias à frente<input name="maxDaysAhead" type="number" min={1} max={120} required defaultValue={settings.maxDaysAhead} /></label>
         </div>
-        <label className="settings-form-wide">Como a reunião acontece<input name="meetingFormat" maxLength={300} defaultValue={settings.meetingFormat ?? ""} placeholder="Ex.: Google Meet, com o link enviado pelo WhatsApp" /></label>
+        <label className="settings-form-wide">Como a reunião acontece<input name="meetingFormat" maxLength={300} defaultValue={settings.meetingFormat ?? ""} placeholder="Ex.: Google Meet, com o link enviado pelo WhatsApp" /><small>Vai no local das reuniões que a assistente marca no atendimento. Eventos que você cria começam com o local em branco.</small></label>
         <label className="settings-form-wide ai-check"><input type="checkbox" name="aiBooking" defaultChecked={settings.aiBooking} /><span><b>A assistente pode marcar reuniões no atendimento.</b><small>No site, no WhatsApp de clientes e na área do cliente. Você recebe um e-mail a cada reunião marcada, com o contato e o resumo da conversa.</small></span></label>
         <div className="settings-form-actions"><button className="primary-action" type="submit">Salvar</button></div>
       </form>

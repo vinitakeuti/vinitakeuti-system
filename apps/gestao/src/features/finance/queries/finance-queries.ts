@@ -273,11 +273,25 @@ export async function getUpcomingReceivables(limit = 6, scope?: string) {
   };
 }
 
-/** Compromissos próximos: saídas com data de hoje até os próximos 7 dias. */
+/**
+ * Saídas programadas de hoje aos próximos 7 dias. Saídas contam como pagas na data do vencimento, então o que separa
+ * um compromisso de um gasto já feito é quando ele foi registrado: as de amanhã em diante estão sempre por vir; as de
+ * hoje só entram se foram registradas antes de hoje ou são custo fixo. Uma compra lançada no dia em que foi feita
+ * (o refrigerante de hoje) é registro de algo já pago e fica de fora.
+ */
 export async function getUpcomingCommitments(limit = 6, scope?: string) {
   const { start, end } = todayBounds();
+  const tomorrow = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   const value = normalizedScope(scope);
-  const where = { type: FinancialEntryType.EXPENSE, status: { not: FinancialEntryStatus.CANCELLED }, dueDate: { gte: start, lt: end }, ...(value ? { scope: value } : {}) };
+  const where: Prisma.FinancialEntryWhereInput = {
+    type: FinancialEntryType.EXPENSE,
+    status: { not: FinancialEntryStatus.CANCELLED },
+    ...(value ? { scope: value } : {}),
+    OR: [
+      { dueDate: { gte: tomorrow, lt: end } },
+      { dueDate: { gte: start, lt: tomorrow }, OR: [{ recurringEntryId: { not: null } }, { createdAt: { lt: start } }] },
+    ],
+  };
   const [items, totals] = await Promise.all([
     prisma.financialEntry.findMany({ where, take: limit, orderBy: [{ dueDate: "asc" }, { id: "asc" }], select: { id: true, description: true, counterparty: true, amountCents: true, dueDate: true, recurringEntryId: true } }),
     prisma.financialEntry.aggregate({ where, _sum: { amountCents: true }, _count: { _all: true } }),
