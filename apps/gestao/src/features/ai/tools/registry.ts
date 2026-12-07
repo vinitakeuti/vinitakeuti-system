@@ -20,9 +20,8 @@ const ALL_TOOLS: AiTool<never>[] = [...financeTools, ...financeAdminTools, ...do
 const byName = new Map(ALL_TOOLS.map((tool) => [tool.name, tool]));
 if (byName.size !== ALL_TOOLS.length) throw new Error("Há ferramentas da IA com o mesmo nome.");
 
-/** Ferramentas de um escopo. As marcadas como `mcpOnly` só entram com `mcp: true` (servidor MCP). */
-export function toolsForScope(scope: AiScope, options: { mcp?: boolean } = {}) {
-  return ALL_TOOLS.filter((tool) => tool.scopes.includes(scope) && (!tool.mcpOnly || options.mcp));
+export function toolsForScope(scope: AiScope) {
+  return ALL_TOOLS.filter((tool) => tool.scopes.includes(scope));
 }
 
 export function findTool(name: string) {

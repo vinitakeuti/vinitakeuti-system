@@ -49,8 +49,6 @@ export type AiTool<I = unknown> = {
   input: ObjectSchema<I>;
   /** Nome legível, mostrado pelos clientes MCP (Claude) na lista de ferramentas e nos pedidos de aprovação. */
   title?: string;
-  /** Só no servidor MCP (conector do Claude): fica fora da Eliza e do WhatsApp, para não pesar em cada mensagem delas. */
-  mcpOnly?: boolean;
   /** Apaga ou desfaz algo (cancelar, remover, excluir, encerrar): o cliente MCP pode pedir atenção redobrada. */
   destructive?: boolean;
   /** Chamar de novo com a mesma entrada não muda mais nada. */

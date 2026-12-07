@@ -7,8 +7,8 @@ import { openConversation } from "@/features/ai/services/conversations";
 
 /**
  * Servidor MCP (Model Context Protocol) das ferramentas da gestão, por HTTP (JSON-RPC, sem sessão). O conector do Claude
- * (token próprio) e outros agentes (token de Integrações) usam as ferramentas do escopo "owner", mais as exclusivas do
- * MCP (o Financeiro completo). A confirmação fica com o cliente MCP; toda chamada entra na auditoria da IA.
+ * (token próprio) e outros agentes (token de Integrações) usam as ferramentas do escopo "owner", as mesmas da Eliza.
+ * A confirmação fica com o cliente MCP; toda chamada entra na auditoria da IA.
  */
 
 /** Quem está chamando: o conector do Claude ou outro agente com o token de Integrações. */
@@ -31,7 +31,7 @@ const INSTRUCTIONS = [
 const HIDDEN = new Set(["confirmar_acao", "cancelar_acao"]);
 
 function mcpTools() {
-  return (toolsForScope("owner", { mcp: true }) as AiTool<never>[]).filter((tool) => !HIDDEN.has(tool.name));
+  return (toolsForScope("owner") as AiTool<never>[]).filter((tool) => !HIDDEN.has(tool.name));
 }
 
 /** "financeiro_listar_lancamentos" vira "Financeiro listar lancamentos" quando a ferramenta não tem título próprio. */

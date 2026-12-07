@@ -35,7 +35,7 @@ const actionLabel: Record<string, string> = { DONE: "feito", ERROR: "erro", PEND
 const ENDPOINTS = [
   { label: "Site", method: "POST/GET", path: "/api/ia/site", note: "Usada pelo widget. Público, liberado para viniciusriudi.com (e para os domínios em AI_SITE_ORIGINS). O atendimento começa em /api/ia/site/inicio, com nome, telefone e e-mail." },
   { label: "WhatsApp", method: "POST/GET", path: "/api/ia/mensagens", note: "Com o token de acesso externo. A ponte envia { de, texto } e acompanha a resposta com ?de=…&run=…. Só seus números são atendidos." },
-  { label: "MCP", method: "POST", path: "/api/ia/mcp", note: "Com o token do Claude ou o de acesso externo. Servidor MCP (HTTP) com as ferramentas da gestão; o Claude recebe também as ferramentas completas do Financeiro." },
+  { label: "MCP", method: "POST", path: "/api/ia/mcp", note: "Com o token do Claude ou o de acesso externo. Servidor MCP (HTTP) com as mesmas ferramentas da Eliza." },
   { label: "Gestão", method: "POST/GET", path: "/api/ia/conversas", note: "Usada pela Eliza, com a sessão da gestão." },
   { label: "Área do cliente", method: "POST/GET", path: "/api/portal/ia", note: "Com a sessão do cliente, no domínio de clientes." },
 ];
@@ -152,7 +152,7 @@ export function AiRulesPanel({ settings }: { settings: AiSettingsView | null }) 
         <label>Seus números de WhatsApp<input name="ownerPhones" maxLength={300} defaultValue={settings?.ownerPhones.join(", ") ?? ""} placeholder="5582999990000 (DDI + DDD + número)" inputMode="tel" /></label>
         <label className="ai-check ai-check-inline"><input type="checkbox" name="whatsappAttendance" defaultChecked={settings?.whatsappAttendance ?? false} /><span><b>Atender outros números no WhatsApp.</b><small>Clientes e interessados conversam em modo atendimento: serviços e contato, com as instruções de atendimento e no máximo 15 mensagens a cada 10 minutos por número.</small></span></label>
         <label>Limite de respostas por dia<input name="dailyRunLimit" type="number" min={1} max={100000} defaultValue={settings ? settings.dailyRunLimit ?? "" : 300} placeholder="Sem limite" /></label>
-        <label className="settings-form-wide ai-check"><input type="checkbox" name="requireConfirmation" defaultChecked={settings?.requireConfirmation ?? true} /><span><b>Pedir confirmação antes de alterar dados.</b><small>Lançar gasto, registrar recebimento, confirmar venda ou cadastrar serviço no catálogo só acontecem depois de você responder “sim” na conversa. Clientes e rascunhos de orçamento e documento não pedem confirmação.</small></span></label>
+        <label className="settings-form-wide ai-check"><input type="checkbox" name="requireConfirmation" defaultChecked={settings?.requireConfirmation ?? true} /><span><b>Pedir confirmação antes de alterar dados.</b><small>Alterações no Financeiro (lançar, receber, editar, cancelar, parcelas, custos fixos, categorias e contas), confirmar venda ou cadastrar serviço no catálogo só acontecem depois de você responder “sim” na conversa. Clientes e rascunhos de orçamento e documento não pedem confirmação.</small></span></label>
         <div className="settings-form-actions"><button className="primary-action" type="submit">Salvar</button></div>
       </form>
     </div>

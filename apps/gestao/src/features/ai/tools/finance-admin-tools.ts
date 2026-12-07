@@ -8,10 +8,13 @@ import { currentPlanParams } from "@/features/finance/services/payment-plan";
 import { cancelFinancialEntry, createFinanceAccount, createFinanceCategory, createRecurringEntry, deleteFinanceAccount, deleteFinanceCategory, deleteFinancialPayment, endRecurringEntry, importQuotePayments, reactivateRecurringEntry, renameFinanceAccount, renameFinanceCategory, reopenFinancialEntry, saveFinancialPaymentPlan, setFinanceAccountArchived, settleFinancialEntry, updateFinancialEntry, updateFinancialInstallment, updateFinancialPayment, updateRecurringEntry } from "@/features/finance/services/finance-operations";
 
 /**
- * O Financeiro completo para o conector do Claude (só no servidor MCP, `mcpOnly`): detalhe e relatórios, editar,
- * quitar, cancelar e reabrir lançamentos, recebimentos e parcelas, custos fixos, categorias e contas. As regras são as
- * mesmas das telas (features/finance/services/finance-operations).
+ * O Financeiro completo para a Eliza, o WhatsApp do dono e o conector do Claude: detalhe e relatórios, editar, quitar,
+ * cancelar e reabrir lançamentos, recebimentos e parcelas, custos fixos, categorias e contas. As regras são as mesmas
+ * das telas (features/finance/services/finance-operations).
  */
+
+/** Lista do que muda, para o resumo da confirmação. */
+const changes = (parts: Array<string | number | false | null | undefined>) => parts.filter(Boolean).join(", ")
 
 const month = (options: { description?: string } = {}) => s.string({ max: 7, pattern: /^\d{4}-(0[1-9]|1[0-2])$/, description: `${options.description ?? "Mês"} no formato AAAA-MM.` });
 const entryLink = (id: string) => `/financeiro/lancamentos/${id}`;
@@ -32,6 +35,7 @@ function paymentSource(payment: { fromSale: boolean; fromQuote: boolean; chargeI
 }
 
 const editableFields = ["observacoes", "contraparte", "conta", "condicao_pagamento"] as const;
+const clearLabel: Record<(typeof editableFields)[number], string> = { observacoes: "observações", contraparte: "contraparte", conta: "conta", condicao_pagamento: "condição de pagamento" };
 
 export const financeAdminTools = [
   /* Consultas */
@@ -42,7 +46,6 @@ export const financeAdminTools = [
     description: "Tudo sobre um lançamento: valores, situação, categoria, conta, contraparte e cliente, as parcelas (com id e quanto falta em cada uma), os recebimentos (com id), a série de uma compra parcelada e o custo fixo de origem. Use antes de editar parcelas ou recebimentos.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({ lancamento_id: s.id() }),
     async run(input) {
       const entry = await getFinancialEntryDetail(input.lancamento_id);
@@ -83,7 +86,6 @@ export const financeAdminTools = [
     description: "Soma entradas e saídas de um período agrupadas por categoria, mês, conta, contraparte ou escopo, direto no banco (até 100 grupos). Base \"realizado\" (padrão): pelo dia de cada recebimento e pagamento; saídas contam na data do vencimento, então um período futuro mostra as saídas programadas. Base \"a_receber\": o que falta receber das parcelas que vencem no período. Use para perguntas como \"quanto gastei com marketing este ano\", \"gastos por mês\" ou \"quem mais me pagou\". Sem datas: o mês atual.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({
       agrupar_por: s.enum(FINANCE_REPORT_GROUPS),
       de: s.optional(s.date({ description: "Início do período" })),
@@ -120,7 +122,6 @@ export const financeAdminTools = [
     description: "Parcelas a receber, uma por linha, das atrasadas para as mais distantes, com o que falta em cada uma e se é a próxima da venda (só a próxima pode ser baixada). Traz o total em aberto e o atrasado. Filtra por cliente ou texto; 50 por página.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({ cliente_id: s.optional(s.id()), busca: s.optional(s.string({ max: 120 })), cursor: s.optional(s.string({ max: 120, description: "proxima_pagina da resposta anterior" })) }),
     async run(input) {
       const result = await listOpenInstallments({ clientId: input.cliente_id, query: input.busca, cursor: input.cursor });
@@ -141,7 +142,6 @@ export const financeAdminTools = [
     description: "Categorias cadastradas (por escopo e tipo, com id e quantos lançamentos usam cada uma) e contas bancárias (com id, se estão arquivadas e quanto são usadas). Use para achar o id antes de renomear, juntar, arquivar ou excluir, ou para filtrar lançamentos por conta.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({}),
     async run() {
       const catalog = await getFinanceCatalogOverview();
@@ -158,7 +158,6 @@ export const financeAdminTools = [
     description: "Recorrências mensais cadastradas (custos fixos e entradas mensais), ativas primeiro, com valor, dia do vencimento, início e fim, mais o total mensal das ativas.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({}),
     async run() {
       await ensureFinanceMonths();
@@ -176,7 +175,6 @@ export const financeAdminTools = [
     description: "Um custo fixo (ou entrada mensal) com os dados e os meses gerados mais recentes (id de cada lançamento do mês).",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({ custo_fixo_id: s.id() }),
     async run(input) {
       await ensureFinanceMonths();
@@ -198,7 +196,6 @@ export const financeAdminTools = [
     description: "Entradas com condição especial de pagamento (ex.: \"Mensal no Pix\"), pela próxima cobrança, com totais e atrasos. Situação: em_aberto (padrão), quitadas ou todas. Traz também as condições já usadas.",
     scopes: ["owner"],
     mutates: false,
-    mcpOnly: true,
     input: object({ condicao: s.optional(s.string({ max: 80 })), situacao: s.optional(s.enum(["em_aberto", "quitadas", "todas"] as const)), busca: s.optional(s.string({ max: 120 })), cursor: s.optional(s.id()) }),
     async run(input) {
       const filters = { condition: input.condicao, status: input.situacao === "quitadas" ? "quitadas" : input.situacao === "todas" ? "todas" : undefined, query: input.busca };
@@ -221,7 +218,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Editar o lançamento ${input.lancamento_id}: ${changes([input.descricao && `descrição "${input.descricao}"`, input.valor && `valor ${reais(input.valor)}`, input.vencimento && `vencimento ${input.vencimento}`, input.categoria && `categoria ${input.categoria}`, input.escopo && `escopo ${input.escopo}`, input.cliente_id && `cliente ${input.cliente_id}`, input.contraparte && `contraparte ${input.contraparte}`, input.conta && `conta ${input.conta}`, input.observacoes && "observações", input.condicao_pagamento && `condição ${input.condicao_pagamento}`, input.limpar?.length && `apagar ${input.limpar.map((field) => clearLabel[field]).join(", ")}`])}`,
     input: object({
       lancamento_id: s.id(),
       descricao: s.optional(s.string({ min: 2, max: 180 })),
@@ -262,7 +259,7 @@ export const financeAdminTools = [
     description: "Registra de uma vez tudo o que falta receber numa entrada em aberto e a deixa recebida (sem enviar recibo por e-mail). Sem data: hoje. Para um valor parcial use financeiro_registrar_recebimento.",
     scopes: ["owner"],
     mutates: true,
-    mcpOnly: true,
+    summarize: (input) => `Registrar tudo o que falta receber da entrada ${input.lancamento_id}, ${input.data ? `em ${input.data}` : "com a data de hoje"}`,
     input: object({ lancamento_id: s.id(), data: s.optional(s.date({ description: "Data do recebimento" })) }),
     async run(input) {
       const result = await settleFinancialEntry(input.lancamento_id, input.data);
@@ -282,7 +279,7 @@ export const financeAdminTools = [
     destructive: true,
     idempotent: true,
     openWorld: true,
-    mcpOnly: true,
+    summarize: (input) => `Cancelar o lançamento ${input.lancamento_id} (sai das contas; dá para reabrir)`,
     input: object({ lancamento_id: s.id() }),
     async run(input) {
       const result = await cancelFinancialEntry(input.lancamento_id);
@@ -300,7 +297,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Reabrir o lançamento cancelado ${input.lancamento_id}`,
     input: object({ lancamento_id: s.id() }),
     async run(input) {
       const result = await reopenFinancialEntry(input.lancamento_id);
@@ -319,7 +316,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Corrigir o recebimento ${input.recebimento_id}: ${changes([input.valor && `valor ${reais(input.valor)}`, input.data && `data ${input.data}`, input.observacoes && `observação "${input.observacoes}"`])}`,
     input: object({ recebimento_id: s.id(), valor: s.optional(s.money()), data: s.optional(s.date({ description: "Data do recebimento" })), observacoes: s.optional(s.string({ max: 300 })) }),
     async run(input) {
       const result = await updateFinancialPayment(input.recebimento_id, { amountCents: input.valor, paidAt: input.data, notes: input.observacoes });
@@ -337,7 +334,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     destructive: true,
-    mcpOnly: true,
+    summarize: (input) => `Remover o recebimento ${input.recebimento_id} (o valor volta a ficar em aberto)`,
     input: object({ recebimento_id: s.id() }),
     async run(input) {
       const result = await deleteFinancialPayment(input.recebimento_id);
@@ -354,7 +351,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Mudar a parcela ${input.parcela_id}: ${changes([input.vencimento && `vencimento ${input.vencimento}`, input.valor && `valor ${reais(input.valor)}`])}`,
     input: object({ parcela_id: s.id(), vencimento: s.optional(s.date()), valor: s.optional(s.money()) }),
     async run(input) {
       if (input.vencimento === undefined && input.valor === undefined) return { erro: "Informe o novo vencimento ou o novo valor." };
@@ -373,7 +370,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     openWorld: true,
-    mcpOnly: true,
+    summarize: (input) => `Refazer as parcelas do lançamento ${input.lancamento_id}: ${changes([input.valor_total && `total ${reais(input.valor_total)}`, input.parcelas && `${input.parcelas} parcelas`, input.valor_parcela && `parcelas de ${reais(input.valor_parcela)}`, input.dia_vencimento && `todo dia ${input.dia_vencimento}`, input.primeiro_mes && `a partir de ${input.primeiro_mes}`, input.condicao_pagamento && `condição ${input.condicao_pagamento}`]) || "mantendo o plano atual"}`,
     input: object({
       lancamento_id: s.id(),
       valor_total: s.optional(s.money({ description: "Valor total da venda" })),
@@ -409,7 +406,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Trazer para o lançamento ${input.lancamento_id} os pagamentos registrados na proposta`,
     input: object({ lancamento_id: s.id() }),
     async run(input) {
       const result = await importQuotePayments(input.lancamento_id);
@@ -427,7 +424,7 @@ export const financeAdminTools = [
     description: "Cadastra uma recorrência mensal: custo fixo (saída, padrão) ou entrada mensal. Gera um lançamento por mês a partir do mês de início (padrão: o atual), no dia escolhido (nos meses mais curtos, o último dia).",
     scopes: ["owner"],
     mutates: true,
-    mcpOnly: true,
+    summarize: (input) => `${input.tipo === "entrada" ? "Entrada mensal" : "Custo fixo"}${input.escopo === "pessoal" ? " pessoal" : ""} "${input.descricao}" de ${reais(input.valor)}, todo dia ${input.dia}${input.inicio ? `, a partir de ${input.inicio}` : ""}${input.conta ? ` · ${input.conta}` : ""}`,
     input: object({
       descricao: s.string({ min: 2, max: 180 }),
       valor: s.money({ description: "Valor mensal" }),
@@ -456,7 +453,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Alterar o custo fixo ${input.custo_fixo_id} ${input.a_partir_de ? `a partir de ${input.a_partir_de}` : "a partir deste mês"}: ${changes([input.descricao && `descrição "${input.descricao}"`, input.valor && `valor ${reais(input.valor)}`, input.dia && `dia ${input.dia}`, input.categoria && `categoria ${input.categoria}`, input.escopo && `escopo ${input.escopo}`, input.cliente_id && `cliente ${input.cliente_id}`, input.contraparte && `contraparte ${input.contraparte}`, input.conta && `conta ${input.conta}`, input.observacoes && "observações"])}`,
     input: object({
       custo_fixo_id: s.id(),
       a_partir_de: s.optional(month({ description: "Primeiro mês que recebe a mudança" })),
@@ -489,7 +486,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     destructive: true,
-    mcpOnly: true,
+    summarize: (input) => `Encerrar o custo fixo ${input.custo_fixo_id} em ${input.ultimo_mes ?? "este mês"} (os lançamentos dos meses seguintes são apagados)`,
     input: object({ custo_fixo_id: s.id(), ultimo_mes: s.optional(month({ description: "Último mês que continua valendo" })) }),
     async run(input) {
       const result = await endRecurringEntry(input.custo_fixo_id, input.ultimo_mes);
@@ -506,7 +503,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Reativar o custo fixo ${input.custo_fixo_id}`,
     input: object({ custo_fixo_id: s.id() }),
     async run(input) {
       const result = await reactivateRecurringEntry(input.custo_fixo_id);
@@ -524,7 +521,7 @@ export const financeAdminTools = [
     description: "Cadastra uma categoria na lista de um escopo (empresa ou pessoal) e tipo (entrada ou saída).",
     scopes: ["owner"],
     mutates: true,
-    mcpOnly: true,
+    summarize: (input) => `Criar a categoria "${input.nome}" (${input.tipo === "saida" ? "saída" : "entrada"}, ${input.escopo})`,
     input: object({ nome: s.string({ min: 1, max: 80 }), tipo: s.enum(["entrada", "saida"] as const), escopo: s.enum(["empresa", "pessoal"] as const) }),
     async run(input) {
       const result = await createFinanceCategory({ name: input.nome, type: input.tipo === "saida" ? "EXPENSE" : "INCOME", scope: input.escopo === "pessoal" ? "PERSONAL" : "BUSINESS" });
@@ -541,7 +538,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Renomear a categoria ${input.categoria_id} para "${input.novo_nome}" (junta com a existente, se houver), inclusive nos lançamentos`,
     input: object({ categoria_id: s.id(), novo_nome: s.string({ min: 1, max: 80 }) }),
     async run(input) {
       const result = await renameFinanceCategory(input.categoria_id, input.novo_nome);
@@ -558,7 +555,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     destructive: true,
-    mcpOnly: true,
+    summarize: (input) => `Tirar a categoria ${input.categoria_id} da lista (os lançamentos mantêm o nome)`,
     input: object({ categoria_id: s.id() }),
     async run(input) {
       const result = await deleteFinanceCategory(input.categoria_id);
@@ -574,7 +571,7 @@ export const financeAdminTools = [
     description: "Cadastra uma conta bancária ou carteira (ex.: Nubank PJ). Se existir arquivada com o mesmo nome, ela volta a valer.",
     scopes: ["owner"],
     mutates: true,
-    mcpOnly: true,
+    summarize: (input) => `Cadastrar a conta "${input.nome}"`,
     input: object({ nome: s.string({ min: 1, max: 60 }) }),
     async run(input) {
       const result = await createFinanceAccount(input.nome);
@@ -591,7 +588,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `Renomear a conta ${input.conta_id} para "${input.novo_nome}"`,
     input: object({ conta_id: s.id(), novo_nome: s.string({ min: 1, max: 60 }) }),
     async run(input) {
       const result = await renameFinanceAccount(input.conta_id, input.novo_nome);
@@ -608,7 +605,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     idempotent: true,
-    mcpOnly: true,
+    summarize: (input) => `${input.arquivar ? "Arquivar" : "Restaurar"} a conta ${input.conta_id}`,
     input: object({ conta_id: s.id(), arquivar: s.boolean() }),
     async run(input) {
       const result = await setFinanceAccountArchived(input.conta_id, input.arquivar);
@@ -625,7 +622,7 @@ export const financeAdminTools = [
     scopes: ["owner"],
     mutates: true,
     destructive: true,
-    mcpOnly: true,
+    summarize: (input) => `Excluir a conta ${input.conta_id}`,
     input: object({ conta_id: s.id() }),
     async run(input) {
       const result = await deleteFinanceAccount(input.conta_id);
