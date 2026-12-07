@@ -3,11 +3,8 @@
 import { FinancialEntryType } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
-import { applyRecurringChanges, currentMonthKey, ensureRecurringEntries, isMonthKey, monthKeyOf, monthStart, removeOccurrencesAfter } from "@/features/finance/services/recurring-entries";
-import { resolveCounterparty } from "@/features/finance/services/finance-service";
-import { ensureFinanceCategory, resolveFinanceAccount } from "@/features/finance/services/finance-catalog";
-import { parseFinanceScope, type FinanceScopeKey } from "@/features/finance/types/finance-scope";
+import { createRecurringEntry, endRecurringEntry, reactivateRecurringEntry, updateRecurringEntry, type RecurringFields } from "@/features/finance/services/finance-operations";
+import { parseFinanceScope } from "@/features/finance/types/finance-scope";
 import { requireManagementUser } from "@/features/auth/services/auth-session";
 
 const LIST_HREF = "/financeiro/custos-fixos";
@@ -40,32 +37,27 @@ function revalidateRecurring(id?: string) {
   if (id) revalidatePath(detailHref(id));
 }
 
-type RecurringInput = { type: FinancialEntryType; scope: FinanceScopeKey; description: string; category: string; counterparty: string | null; clientId: string | null; accountId: string | null; amountCents: number; dayOfMonth: number; notes: string | null };
-
-async function recurringFromForm(formData: FormData): Promise<RecurringInput | { error: string }> {
-  const description = text(formData, "description", 180);
-  const amountCents = amountToCents(text(formData, "amount", 24));
-  const dayOfMonth = Number(text(formData, "dayOfMonth", 2));
-  if (!description || amountCents < 1) return { error: "Preencha descrição e valor." };
-  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { error: "Escolha um dia de vencimento entre 1 e 31." };
-  const party = await resolveCounterparty(text(formData, "clientId", 50), text(formData, "counterparty", 160));
-  if (!party.ok) return { error: party.error };
-  const account = await resolveFinanceAccount(prisma, { accountId: text(formData, "accountId", 50) || null, accountName: text(formData, "accountName", 60) || null });
-  if (!account.ok) return { error: account.error };
-  const type = text(formData, "type", 20) === FinancialEntryType.INCOME ? FinancialEntryType.INCOME : FinancialEntryType.EXPENSE;
-  const scope = parseFinanceScope(text(formData, "scope", 20));
-  const category = await ensureFinanceCategory(prisma, scope, type, text(formData, "category", 80));
-  return { type, scope, description, category, counterparty: party.counterparty, clientId: party.clientId, accountId: account.accountId, amountCents, dayOfMonth, notes: text(formData, "notes", 500) || null };
+/** Campos do formulário de custo fixo, no formato do serviço. */
+function recurringFromForm(formData: FormData): RecurringFields {
+  return {
+    type: text(formData, "type", 20) === FinancialEntryType.INCOME ? FinancialEntryType.INCOME : FinancialEntryType.EXPENSE,
+    scope: parseFinanceScope(text(formData, "scope", 20)),
+    description: text(formData, "description", 180),
+    category: text(formData, "category", 80),
+    counterparty: text(formData, "counterparty", 160),
+    clientId: text(formData, "clientId", 50) || null,
+    accountId: text(formData, "accountId", 50) || null,
+    accountName: text(formData, "accountName", 60) || null,
+    amountCents: amountToCents(text(formData, "amount", 24)),
+    dayOfMonth: Number(text(formData, "dayOfMonth", 2)),
+    notes: text(formData, "notes", 500) || null,
+  };
 }
 
 export async function createRecurringEntryAction(formData: FormData) {
   await requireManagementUser();
-  const input = await recurringFromForm(formData);
-  if ("error" in input) go(LIST_HREF, { error: input.error });
-  const start = text(formData, "startsOn", 7);
-  const month = isMonthKey(start) ? start : currentMonthKey();
-  await prisma.recurringEntry.create({ data: { ...input, startsOn: monthStart(month) } });
-  await ensureRecurringEntries(month);
+  const result = await createRecurringEntry({ ...recurringFromForm(formData), startsOn: text(formData, "startsOn", 7) });
+  if (!result.ok) go(LIST_HREF, { error: result.error });
   revalidateRecurring();
   go(LIST_HREF, { notice: "created" });
 }
@@ -75,16 +67,13 @@ export async function updateRecurringEntryAction(formData: FormData) {
   await requireManagementUser();
   const id = text(formData, "id", 50);
   if (!id) redirect(LIST_HREF);
-  const input = await recurringFromForm(formData);
-  if ("error" in input) go(detailHref(id), { error: input.error });
-  const from = text(formData, "applyFrom", 7);
-  const current = await prisma.recurringEntry.findUnique({ where: { id }, select: { type: true } });
-  if (!current) redirect(LIST_HREF);
-  await prisma.$transaction(async (tx) => {
-    // O tipo (entrada ou saída) não muda depois de criado: as ocorrências já registradas dependem dele.
-    await tx.recurringEntry.update({ where: { id }, data: { ...input, type: current.type } });
-    await applyRecurringChanges(tx, id, isMonthKey(from) ? from : currentMonthKey());
-  });
+  const { type: _type, ...changes } = recurringFromForm(formData);
+  void _type;
+  const result = await updateRecurringEntry(id, changes, text(formData, "applyFrom", 7));
+  if (!result.ok) {
+    if (result.error === "Custo fixo não encontrado.") redirect(LIST_HREF);
+    go(detailHref(id), { error: result.error });
+  }
   revalidateRecurring(id);
   go(detailHref(id), { notice: "updated" });
 }
@@ -94,15 +83,11 @@ export async function endRecurringEntryAction(formData: FormData) {
   await requireManagementUser();
   const id = text(formData, "id", 50);
   if (!id) redirect(LIST_HREF);
-  const last = text(formData, "endsOn", 7);
-  const template = await prisma.recurringEntry.findUnique({ where: { id }, select: { startsOn: true } });
-  if (!template) redirect(LIST_HREF);
-  const month = isMonthKey(last) ? last : currentMonthKey();
-  if (month < monthKeyOf(template.startsOn)) go(detailHref(id), { error: "O último mês não pode ser anterior ao início da recorrência." });
-  await prisma.$transaction(async (tx) => {
-    await tx.recurringEntry.update({ where: { id }, data: { endsOn: monthStart(month) } });
-    await removeOccurrencesAfter(tx, id, month);
-  });
+  const result = await endRecurringEntry(id, text(formData, "endsOn", 7));
+  if (!result.ok) {
+    if (result.error === "Custo fixo não encontrado.") redirect(LIST_HREF);
+    go(detailHref(id), { error: result.error });
+  }
   revalidateRecurring(id);
   go(detailHref(id), { notice: "ended" });
 }
@@ -112,11 +97,11 @@ export async function reactivateRecurringEntryAction(formData: FormData) {
   await requireManagementUser();
   const id = text(formData, "id", 50);
   if (!id) redirect(LIST_HREF);
-  const template = await prisma.recurringEntry.findUnique({ where: { id }, select: { endsOn: true, generatedThrough: true } });
-  if (!template?.endsOn) redirect(detailHref(id));
-  const resumeAfter = template.generatedThrough && template.generatedThrough < template.endsOn ? template.generatedThrough : template.endsOn;
-  await prisma.recurringEntry.update({ where: { id }, data: { endsOn: null, generatedThrough: resumeAfter } });
-  await ensureRecurringEntries();
+  const result = await reactivateRecurringEntry(id);
+  if (!result.ok) {
+    if (result.error === "Custo fixo não encontrado.") redirect(LIST_HREF);
+    redirect(detailHref(id));
+  }
   revalidateRecurring(id);
   go(detailHref(id), { notice: "reactivated" });
 }

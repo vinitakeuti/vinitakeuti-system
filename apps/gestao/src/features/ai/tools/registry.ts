@@ -1,6 +1,7 @@
 import type { AiToolSpec } from "@/lib/integrations/ai/types";
 import type { AiScope, AiTool } from "@/features/ai/tools/tool";
 import { financeTools } from "@/features/ai/tools/finance-tools";
+import { financeAdminTools } from "@/features/ai/tools/finance-admin-tools";
 import { documentTools } from "@/features/ai/tools/document-tools";
 import { monitoringTools } from "@/features/ai/tools/monitoring-tools";
 import { clientTools } from "@/features/ai/tools/client-tools";
@@ -14,13 +15,14 @@ import { projectTools } from "@/features/ai/tools/project-tools";
  * correspondente e acrescente aqui: ela passa a valer na gestão, no portal, no site, no WhatsApp e no MCP,
  * conforme os escopos dela.
  */
-const ALL_TOOLS: AiTool<never>[] = [...financeTools, ...documentTools, ...monitoringTools, ...clientTools, ...commercialTools, ...agendaTools, ...projectTools, ...confirmationTools] as unknown as AiTool<never>[];
+const ALL_TOOLS: AiTool<never>[] = [...financeTools, ...financeAdminTools, ...documentTools, ...monitoringTools, ...clientTools, ...commercialTools, ...agendaTools, ...projectTools, ...confirmationTools] as unknown as AiTool<never>[];
 
 const byName = new Map(ALL_TOOLS.map((tool) => [tool.name, tool]));
 if (byName.size !== ALL_TOOLS.length) throw new Error("Há ferramentas da IA com o mesmo nome.");
 
-export function toolsForScope(scope: AiScope) {
-  return ALL_TOOLS.filter((tool) => tool.scopes.includes(scope));
+/** Ferramentas de um escopo. As marcadas como `mcpOnly` só entram com `mcp: true` (servidor MCP). */
+export function toolsForScope(scope: AiScope, options: { mcp?: boolean } = {}) {
+  return ALL_TOOLS.filter((tool) => tool.scopes.includes(scope) && (!tool.mcpOnly || options.mcp));
 }
 
 export function findTool(name: string) {

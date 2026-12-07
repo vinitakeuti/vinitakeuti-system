@@ -640,6 +640,7 @@ model FinancialEntry {
 
   @@index([status, dueDate, id])
   @@index([clientId, dueDate])
+  @@index([category, dueDate])
   @@index([type, dueDate, id])
   @@index([createdAt, id])
   @@index([recurringEntryId, dueDate])
@@ -1128,6 +1129,10 @@ model AiSettings {
   modelPrices         Json?
   externalTokenHash   String?
   externalTokenHint   String?
+  /// Token próprio do conector do Claude (MCP), separado do token de integrações (WhatsApp).
+  claudeTokenHash     String?
+  claudeTokenHint     String?
+  claudeTokenUsedAt   DateTime?
   lastCheckedAt       DateTime?
   lastError           String?
   updatedAt           DateTime  @updatedAt

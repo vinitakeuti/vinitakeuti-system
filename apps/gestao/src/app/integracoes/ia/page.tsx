@@ -15,6 +15,7 @@ const notices: Record<string, string> = {
   regras: "Canais e regras salvos.",
   contexto: "Contexto salvo. Vale a partir da próxima mensagem.",
   "token-revogado": "Token de acesso externo revogado.",
+  "token-claude-revogado": "Token do conector do Claude revogado. O Claude deixa de acessar a gestão até receber um token novo.",
 };
 
 type AiPageProps = { searchParams: Promise<{ aba?: string; escopo?: string; aviso?: string; erro?: string; cursor?: string; resultado?: string; tarefa?: string }> };

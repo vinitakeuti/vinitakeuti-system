@@ -16,6 +16,12 @@ export type FinanceFilters = {
   scope?: string;
   /** Conta (id); "sem" para lançamentos sem conta. */
   account?: string;
+  /** Categoria (nome exato, sem diferenciar maiúsculas). */
+  category?: string;
+  /** Cliente cadastrado (id). */
+  clientId?: string;
+  /** Pelo vencimento: "desc" (padrão, mais recentes primeiro) ou "asc" (próximos primeiro). */
+  order?: "asc" | "desc";
 };
 
 export function normalizedScope(value?: string | null) {
@@ -60,6 +66,8 @@ function whereFor(filters: FinanceFilters): Prisma.FinancialEntryWhereInput {
     ...(filters.fixed === "1" ? { isFixed: true } : {}),
     ...(normalizedScope(filters.scope) ? { scope: normalizedScope(filters.scope) } : {}),
     ...(filters.account === "sem" ? { accountId: null } : filters.account && /^[\w-]{1,50}$/.test(filters.account) ? { accountId: filters.account } : {}),
+    ...(filters.category?.trim() ? { category: { equals: filters.category.trim().slice(0, 80), mode: "insensitive" as const } } : {}),
+    ...(filters.clientId && /^[\w-]{1,50}$/.test(filters.clientId) ? { clientId: filters.clientId } : {}),
     ...(and.length ? { AND: and } : {}),
   };
 }
@@ -69,7 +77,7 @@ export async function listFinancialEntries(filters: FinanceFilters = {}) {
     where: whereFor(filters),
     take: FINANCE_PAGE_SIZE + 1,
     ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
-    orderBy: [{ dueDate: "desc" }, { id: "desc" }],
+    orderBy: filters.order === "asc" ? [{ dueDate: "asc" }, { id: "asc" }] : [{ dueDate: "desc" }, { id: "desc" }],
     select: { id: true, type: true, status: true, origin: true, isFixed: true, scope: true, seriesId: true, description: true, category: true, counterparty: true, clientId: true, account: { select: { name: true } }, amountCents: true, paidCents: true, dueDate: true, settledAt: true, notes: true, paymentCondition: true, installments: { orderBy: { number: "asc" }, take: MAX_INSTALLMENTS, select: { number: true, dueDate: true, amountCents: true } } },
   });
   const hasMore = rows.length > FINANCE_PAGE_SIZE;
@@ -443,4 +451,69 @@ export async function getQuotePaymentsForEntry(sourceKey: string | null) {
 export async function getSeriesEntries(seriesId: string | null) {
   if (!seriesId) return [];
   return prisma.financialEntry.findMany({ where: { seriesId }, orderBy: [{ dueDate: "asc" }, { id: "asc" }], take: MAX_INSTALLMENTS, select: { id: true, description: true, amountCents: true, dueDate: true, status: true } });
+}
+
+export const FINANCE_REPORT_GROUPS = ["categoria", "mes", "conta", "contraparte", "escopo"] as const;
+export type FinanceReportGroup = (typeof FINANCE_REPORT_GROUPS)[number];
+export const FINANCE_REPORT_MAX_GROUPS = 100;
+
+type ReportRow = { key: string | null; income: bigint | number | null; expense: bigint | number | null; count: bigint | number };
+
+/** Chave de agrupamento do relatório (lista fechada: nada vindo da entrada entra no SQL). */
+function reportKey(group: FinanceReportGroup, dateColumn: Prisma.Sql) {
+  if (group === "mes") return Prisma.sql`to_char((${dateColumn} AT TIME ZONE 'UTC') AT TIME ZONE 'America/Maceio', 'YYYY-MM')`;
+  if (group === "conta") return Prisma.sql`COALESCE(a."name", 'Sem conta')`;
+  if (group === "contraparte") return Prisma.sql`COALESCE(NULLIF(e."counterparty", ''), 'Sem contraparte')`;
+  if (group === "escopo") return Prisma.sql`e."scope"::text`;
+  return Prisma.sql`e."category"`;
+}
+
+/**
+ * Relatório do Financeiro num período, agrupado por categoria, mês, conta, contraparte ou escopo, somado no banco.
+ * - realizado: pelo dia de cada recebimento e pagamento, como o resumo (saídas contam na data do vencimento, então um
+ *   período futuro mostra as saídas programadas).
+ * - a_receber: o que falta receber das parcelas que vencem no período (só entradas em aberto).
+ */
+export async function getFinanceReport(input: { from: string; to: string; group: FinanceReportGroup; basis: "realizado" | "a_receber"; type?: FinancialEntryType; scope?: string }) {
+  const range = financeDateRange({ from: input.from, to: input.to });
+  const from = range?.gte ?? new Date(0);
+  const to = range?.lte ?? new Date("2100-01-01T00:00:00.000Z");
+  const scope = scopeSql(input.scope);
+  let rows: ReportRow[];
+  if (input.basis === "a_receber") {
+    const key = reportKey(input.group, Prisma.sql`r."dueDate"`);
+    rows = await prisma.$queryRaw<ReportRow[]>`${openReceivables(input.scope)}
+      SELECT ${key} AS key, SUM(r.remaining) AS income, 0 AS expense, COUNT(DISTINCT r."entryId") AS count
+      FROM receivables r JOIN "FinancialEntry" e ON e."id" = r."entryId" LEFT JOIN "FinanceAccount" a ON a."id" = e."accountId"
+      WHERE r.remaining > 0 AND r."dueDate" >= ${from} AND r."dueDate" <= ${to}
+      GROUP BY 1 ORDER BY ${input.group === "mes" ? Prisma.sql`1 ASC` : Prisma.sql`2 DESC, 1 ASC`} LIMIT ${FINANCE_REPORT_MAX_GROUPS + 1}`;
+  } else {
+    const key = reportKey(input.group, Prisma.sql`p."paidAt"`);
+    const type = input.type ? Prisma.sql`AND e."type" = ${input.type}::"FinancialEntryType"` : Prisma.empty;
+    rows = await prisma.$queryRaw<ReportRow[]>`
+      SELECT ${key} AS key,
+        SUM(CASE WHEN e."type" = 'INCOME' THEN p."amountCents" ELSE 0 END) AS income,
+        SUM(CASE WHEN e."type" = 'EXPENSE' THEN p."amountCents" ELSE 0 END) AS expense,
+        COUNT(DISTINCT e."id") AS count
+      FROM "FinancialPayment" p JOIN "FinancialEntry" e ON e."id" = p."entryId" LEFT JOIN "FinanceAccount" a ON a."id" = e."accountId"
+      WHERE p."paidAt" >= ${from} AND p."paidAt" <= ${to} AND e."status" <> 'CANCELLED' ${scope} ${type}
+      GROUP BY 1 ORDER BY ${input.group === "mes" ? Prisma.sql`1 ASC` : Prisma.sql`(SUM(p."amountCents")) DESC, 1 ASC`} LIMIT ${FINANCE_REPORT_MAX_GROUPS + 1}`;
+  }
+  const groups = rows.slice(0, FINANCE_REPORT_MAX_GROUPS).map((row) => ({ key: row.key ?? "Sem valor", income: Number(row.income ?? 0), expense: Number(row.expense ?? 0), count: Number(row.count) }));
+  const totals = groups.reduce((sum, row) => ({ income: sum.income + row.income, expense: sum.expense + row.expense }), { income: 0, expense: 0 });
+  return { groups, totals, truncated: rows.length > FINANCE_REPORT_MAX_GROUPS };
+}
+
+/** Categorias (com quantos lançamentos usam cada nome) e contas (com arquivadas e uso), para consulta. */
+export async function getFinanceCatalogOverview() {
+  const [categories, usage, accounts] = await Promise.all([
+    prisma.financeCategory.findMany({ take: 600, orderBy: [{ scope: "asc" }, { type: "asc" }, { name: "asc" }], select: { id: true, scope: true, type: true, name: true } }),
+    prisma.financialEntry.groupBy({ by: ["scope", "type", "category"], _count: { _all: true }, orderBy: [{ scope: "asc" }, { type: "asc" }, { category: "asc" }], take: 1000 }),
+    prisma.financeAccount.findMany({ take: 200, orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { name: "asc" }, { id: "asc" }], select: { id: true, name: true, archivedAt: true, _count: { select: { entries: true, recurring: true } } } }),
+  ]);
+  const used = new Map(usage.map((row) => [`${row.scope}|${row.type}|${row.category.toLowerCase()}`, row._count._all]));
+  return {
+    categories: categories.map((item) => ({ ...item, entries: used.get(`${item.scope}|${item.type}|${item.name.toLowerCase()}`) ?? 0 })),
+    accounts: accounts.map((item) => ({ id: item.id, name: item.name, archived: Boolean(item.archivedAt), entries: item._count.entries, recurring: item._count.recurring })),
+  };
 }

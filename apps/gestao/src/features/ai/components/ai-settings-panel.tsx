@@ -9,7 +9,7 @@ import { costFromPrice, formatCost, priceToInput } from "@/features/ai/services/
 import { formatPhone } from "@/features/ai/services/site-attendance";
 import { CopyField } from "@/features/ai/components/copy-field";
 import { getActivitySummary, getAiUsage, listActivitySessions, type ActivityScope } from "@/features/ai/queries/ai-queries";
-import { disableAiAction, revokeExternalTokenAction, saveAiConnectionAction, saveAiContextAction, saveAiRulesAction, testAiConnectionAction } from "@/features/ai/services/ai-actions";
+import { disableAiAction, revokeClaudeTokenAction, revokeExternalTokenAction, saveAiConnectionAction, saveAiContextAction, saveAiRulesAction, testAiConnectionAction } from "@/features/ai/services/ai-actions";
 import { AiTokenPanel } from "@/features/ai/components/ai-token-panel";
 import { AiModelPicker } from "@/features/ai/components/ai-model-picker";
 
@@ -34,8 +34,8 @@ const actionLabel: Record<string, string> = { DONE: "feito", ERROR: "erro", PEND
 
 const ENDPOINTS = [
   { label: "Site", method: "POST/GET", path: "/api/ia/site", note: "Usada pelo widget. Público, liberado para viniciusriudi.com (e para os domínios em AI_SITE_ORIGINS). O atendimento começa em /api/ia/site/inicio, com nome, telefone e e-mail." },
-  { label: "WhatsApp", method: "POST/GET", path: "/api/ia/mensagens", note: "Com o token. A ponte envia { de, texto } e acompanha a resposta com ?de=…&run=…. Só seus números são atendidos." },
-  { label: "MCP", method: "POST", path: "/api/ia/mcp", note: "Com o token. Servidor MCP (HTTP) com as ferramentas da gestão, para agentes externos." },
+  { label: "WhatsApp", method: "POST/GET", path: "/api/ia/mensagens", note: "Com o token de acesso externo. A ponte envia { de, texto } e acompanha a resposta com ?de=…&run=…. Só seus números são atendidos." },
+  { label: "MCP", method: "POST", path: "/api/ia/mcp", note: "Com o token do Claude ou o de acesso externo. Servidor MCP (HTTP) com as ferramentas da gestão; o Claude recebe também as ferramentas completas do Financeiro." },
   { label: "Gestão", method: "POST/GET", path: "/api/ia/conversas", note: "Usada pela Eliza, com a sessão da gestão." },
   { label: "Área do cliente", method: "POST/GET", path: "/api/portal/ia", note: "Com a sessão do cliente, no domínio de clientes." },
 ];
@@ -161,14 +161,29 @@ export function AiRulesPanel({ settings }: { settings: AiSettingsView | null }) 
 
 export function AiAccessPanel({ settings }: { settings: AiSettingsView | null }) {
   return <section className="settings-panel" aria-labelledby="ai-access-title">
-    <div className="settings-panel-heading"><div><h2 id="ai-access-title">Acesso externo</h2><p>Como o site, a ponte do WhatsApp e agentes externos (MCP) falam com a IA da gestão. Cada canal precisa estar liberado em Canais e regras.</p></div></div>
+    <div className="settings-panel-heading"><div><h2 id="ai-access-title">Acesso externo</h2><p>Como o site, a ponte do WhatsApp, o Claude e outros agentes (MCP) falam com a gestão. Site e WhatsApp precisam estar liberados em Canais e regras; o MCP vale enquanto o token existir.</p></div></div>
     <div className="settings-panel-body">
       <div className="ai-embed">
         <div><b>Atendimento no site.</b><p>Cole esta linha no site, antes de fechar o &lt;/body&gt;. Aparece um botão flutuante de atendimento; para conversar, o visitante informa nome, telefone e e-mail, e você recebe um e-mail com o contato. O botão só aparece com o canal Site liberado em Canais e regras{settings?.channels.includes("SITE") ? " (liberado)" : " (hoje está desligado)"}.</p></div>
         <CopyField value={`<script src="${managementUrl("/widget/atendimento.js")}" defer></script>`} label="Código do widget" />
       </div>
-      <AiTokenPanel hint={settings?.externalTokenHint ?? null} />
-      {settings?.externalTokenHint ? <form className="ai-token-revoke"><ConfirmSubmitButton formAction={revokeExternalTokenAction} className="text-link integration-disconnect" message="Revogar o token? O MCP e a ponte do WhatsApp deixam de funcionar até um novo token ser configurado neles.">Revogar token</ConfirmSubmitButton></form> : null}
+      <div className="ai-embed ai-claude">
+        <div>
+          <b>Conector do Claude.</b>
+          <p>O Claude (app, navegador ou Duet) consulta e altera a gestão por conversa, com atenção especial ao Financeiro: lançamentos, recebimentos, parcelas, custos fixos, categorias, contas e relatórios.</p>
+          <ol>
+            <li>Gere o token do Claude abaixo e copie.</li>
+            <li>No Claude, abra Configurações, Conectores, e adicione um conector personalizado.</li>
+            <li>Em URL, cole o endereço abaixo. Na autenticação, escolha chave de API, enviada como <code>Authorization: Bearer</code>, e cole o token.</li>
+            <li>Nas permissões do conector, deixe as ferramentas que alteram dados pedindo aprovação.</li>
+          </ol>
+        </div>
+        <CopyField value={managementUrl("/api/ia/mcp")} label="Endereço do conector" />
+      </div>
+      <AiTokenPanel kind="claude" hint={settings?.claudeTokenHint ?? null} usedAt={settings?.claudeTokenUsedAt ?? null} />
+      {settings?.claudeTokenHint ? <form className="ai-token-revoke"><ConfirmSubmitButton formAction={revokeClaudeTokenAction} className="text-link integration-disconnect" message="Revogar o token do Claude? O conector deixa de acessar a gestão até receber um token novo.">Revogar token do Claude</ConfirmSubmitButton></form> : null}
+      <AiTokenPanel kind="external" hint={settings?.externalTokenHint ?? null} />
+      {settings?.externalTokenHint ? <form className="ai-token-revoke"><ConfirmSubmitButton formAction={revokeExternalTokenAction} className="text-link integration-disconnect" message="Revogar o token? A ponte do WhatsApp e os agentes MCP que usam este token deixam de funcionar até um novo token ser configurado neles.">Revogar token</ConfirmSubmitButton></form> : null}
       <dl className="ai-endpoints">
         {ENDPOINTS.map((endpoint) => <div key={endpoint.path}><dt>{endpoint.label}</dt><dd><code>{endpoint.method} {managementUrl(endpoint.path)}</code><small>{endpoint.note}</small></dd></div>)}
       </dl>
@@ -189,7 +204,7 @@ function sessionLabel(session: { channel: string; externalKey: string | null; co
   if (session.channel === "WHATSAPP") return `WhatsApp · ${phoneLabel(session.externalKey)}`;
   if (session.channel === "PORTAL") return `Área do cliente${session.client ? ` · ${session.client.name}` : ""}`;
   if (session.channel === "SITE") return `Site · ${session.contactName ?? "visitante"}`;
-  if (session.channel === "SISTEMA") return "MCP · agente externo";
+  if (session.channel === "SISTEMA") return session.externalKey?.startsWith("claude:") ? "Claude · conector" : "MCP · agente externo";
   return "Eliza";
 }
 

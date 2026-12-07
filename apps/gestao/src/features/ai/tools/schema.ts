@@ -73,6 +73,15 @@ export const s = {
       return value as T;
     });
   },
+  /** Lista de valores de uma lista fechada (campos a limpar, por exemplo); repetidos são descartados. */
+  enumList<const T extends string>(values: readonly T[], options: Options = {}) {
+    return field<T[]>({ type: "array", description: options.description, items: { type: "string", enum: values } }, (value, path) => {
+      if (!Array.isArray(value)) throw new ToolInputError(`${path}: informe uma lista.`);
+      const invalid = value.find((item) => typeof item !== "string" || !values.includes(item as T));
+      if (invalid !== undefined) throw new ToolInputError(`${path}: use só estes valores: ${values.join(", ")}.`);
+      return [...new Set(value as T[])];
+    });
+  },
   id(options: Options = {}) {
     return s.string({ ...options, min: 1, max: 50, pattern: /^[A-Za-z0-9_-]+$/ });
   },

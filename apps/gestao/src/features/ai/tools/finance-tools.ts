@@ -1,32 +1,20 @@
 import { FinancialEntryStatus, FinancialEntryType, SaleStatus } from "@prisma/client";
-import { revalidatePath } from "next/cache";
 import { defineTool, day, reais, todayIso } from "@/features/ai/tools/tool";
 import { object, s } from "@/features/ai/tools/schema";
-import { getFinanceSummary, getUpcomingCommitments, getUpcomingReceivables, listFinancialEntries } from "@/features/finance/queries/finance-queries";
+import { cancelStaleChargesSafely, ensureFinanceMonths, refreshFinance, scopeInput, scopeName, scopeOf, typeName } from "@/features/ai/tools/finance-shared";
+import { financeEntryStatusLabel, getFinanceSummary, getUpcomingCommitments, getUpcomingReceivables, listFinancialEntries } from "@/features/finance/queries/finance-queries";
 import { createFinancialEntry, payNextInstallment, registerFinancialPayment } from "@/features/finance/services/finance-service";
 import { listOpenQuoteOpportunities, listSales, saleStatusLabel } from "@/features/sales/queries/sale-queries";
 import { changeSaleStatus, confirmQuoteSale } from "@/features/sales/services/sale-service";
 
 /** Financeiro e vendas, só para você (escopo "owner"). Valores chegam em reais e são gravados em centavos. */
 
-/** As telas do Financeiro são renderizadas no servidor; depois de uma alteração pela IA, a próxima visita já mostra o novo dado. */
-function refreshFinance(entryId?: string) {
-  try {
-    revalidatePath("/financeiro");
-    revalidatePath("/vendas");
-    if (entryId) revalidatePath(`/financeiro/lancamentos/${entryId}`);
-  } catch { /* fora de uma requisição (agendador): as páginas são dinâmicas e leem o banco na próxima visita */ }
-}
-
-/** "empresa" ou "pessoal" (sem valor: os dois, nas consultas; empresa, ao lançar). */
-const scopeInput = s.optional(s.enum(["empresa", "pessoal"] as const, { description: "Dinheiro da empresa ou pessoal. Sem valor: os dois (consultas) ou empresa (novo lançamento)." }));
-const scopeOf = (value?: "empresa" | "pessoal") => (value === "pessoal" ? "PERSONAL" : value === "empresa" ? "BUSINESS" : undefined);
-
 const statusFilter = { a_receber_ou_pagar: FinancialEntryStatus.PENDING, realizado: FinancialEntryStatus.SETTLED, cancelado: FinancialEntryStatus.CANCELLED } as const;
 
 export const financeTools = [
   defineTool({
     name: "financeiro_resumo",
+    title: "Resumo do Financeiro",
     description: "Resumo do Financeiro num período: realizado (entradas e saídas pagas), a receber, a pagar, saldo, previsão e atrasos. Também traz as cobranças dos próximos 7 dias, as atrasadas e os compromissos (saídas) da semana. Sem datas, considera o mês atual.",
     scopes: ["owner"],
     mutates: false,
@@ -37,6 +25,7 @@ export const financeTools = [
       const [year, month] = today.split("-").map(Number);
       const to = input.ate ?? `${today.slice(0, 7)}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0")}`;
       const scope = scopeOf(input.escopo);
+      await ensureFinanceMonths(to);
       const [summary, receivables, commitments] = await Promise.all([getFinanceSummary({ from, to, scope }), getUpcomingReceivables(10, scope), getUpcomingCommitments(10, scope)]);
       return {
         periodo: { de: from, ate: to },
@@ -52,7 +41,8 @@ export const financeTools = [
 
   defineTool({
     name: "financeiro_listar_lancamentos",
-    description: "Lista lançamentos do Financeiro (entradas e saídas), mais recentes primeiro, 50 por página. Use para encontrar um lançamento (o id) antes de registrar recebimento, ou para verificar datas e valores.",
+    title: "Listar lançamentos",
+    description: "Lista lançamentos do Financeiro (entradas e saídas), 50 por página, pelo vencimento (mais recentes primeiro, ou os próximos primeiro com ordem \"proximos\"). Use para encontrar um lançamento (o id) antes de registrar recebimento ou editar, ou para verificar datas e valores. Filtra por texto, tipo, situação, período, escopo, categoria, conta e cliente.",
     scopes: ["owner"],
     mutates: false,
     input: object({
@@ -62,12 +52,17 @@ export const financeTools = [
       de: s.optional(s.date({ description: "Vencimento ou recebimento a partir de" })),
       ate: s.optional(s.date({ description: "Vencimento ou recebimento até" })),
       escopo: scopeInput,
+      categoria: s.optional(s.string({ max: 80, description: "Nome exato da categoria" })),
+      conta_id: s.optional(s.id({ description: "Conta (id de financeiro_categorias_e_contas), ou \"sem\" para lançamentos sem conta" })),
+      cliente_id: s.optional(s.id({ description: "Cliente cadastrado (clientes_buscar)" })),
+      ordem: s.optional(s.enum(["mais_recentes", "proximos"] as const, { description: "Pelo vencimento. Padrão: mais_recentes" })),
       cursor: s.optional(s.id({ description: "proxima_pagina da resposta anterior" })),
     }),
     async run(input) {
-      const result = await listFinancialEntries({ query: input.busca, type: input.tipo === "entrada" ? FinancialEntryType.INCOME : input.tipo === "saida" ? FinancialEntryType.EXPENSE : undefined, status: input.situacao ? statusFilter[input.situacao] : undefined, from: input.de, to: input.ate, scope: scopeOf(input.escopo), cursor: input.cursor });
+      await ensureFinanceMonths(input.ate);
+      const result = await listFinancialEntries({ query: input.busca, type: input.tipo === "entrada" ? FinancialEntryType.INCOME : input.tipo === "saida" ? FinancialEntryType.EXPENSE : undefined, status: input.situacao ? statusFilter[input.situacao] : undefined, from: input.de, to: input.ate, scope: scopeOf(input.escopo), category: input.categoria, account: input.conta_id, clientId: input.cliente_id, order: input.ordem === "proximos" ? "asc" : "desc", cursor: input.cursor });
       return {
-        lancamentos: result.data.map((entry) => ({ id: entry.id, tipo: entry.type === FinancialEntryType.INCOME ? "entrada" : "saida", situacao: entry.status, descricao: entry.description, escopo: entry.scope === "PERSONAL" ? "pessoal" : "empresa", categoria: entry.category, conta: entry.account?.name ?? undefined, contraparte: entry.counterparty, valor: reais(entry.amountCents), pago: reais(entry.paidCents), vencimento: day(entry.dueDate), realizado_em: day(entry.settledAt), parcelas: entry.installments.length || undefined, condicao: entry.paymentCondition ?? undefined })),
+        lancamentos: result.data.map((entry) => ({ id: entry.id, tipo: typeName(entry.type), situacao: financeEntryStatusLabel(entry), descricao: entry.description, escopo: scopeName(entry.scope), categoria: entry.category, conta: entry.account?.name ?? undefined, contraparte: entry.counterparty, valor: reais(entry.amountCents), pago: reais(entry.paidCents), vencimento: day(entry.dueDate), realizado_em: day(entry.settledAt), parcelas: entry.installments.length || undefined, condicao: entry.paymentCondition ?? undefined })),
         proxima_pagina: result.nextCursor,
       };
     },
@@ -75,6 +70,7 @@ export const financeTools = [
 
   defineTool({
     name: "financeiro_adicionar_lancamento",
+    title: "Adicionar lançamento",
     description: "Adiciona um lançamento no Financeiro, da empresa (padrão) ou pessoal (escopo). Se o lançamento for de um cliente cadastrado, procure-o (clientes_buscar) e envie cliente_id: ele aparece no perfil do cliente. Saída (gasto) conta como paga na data; saída parcelada vira uma saída por mês. Entrada fica a receber, a menos que \"recebido\" seja true; pode ser parcelada. \"recorrente\" cria um lançamento mensal fixo (ex.: assinatura, aluguel). Categorias comuns: empresa (Vendas, Serviços recorrentes, Impostos, Marketing, Infraestrutura, Ferramentas, Administrativo, Pró-labore) e pessoal (Pró-labore, Salário, Moradia, Alimentação, Transporte, Saúde, Educação, Lazer, Assinaturas); uma categoria nova é cadastrada sozinha. \"conta\" é o banco por onde o dinheiro passou (ex.: Nubank PJ); se não existir, é cadastrada.",
     scopes: ["owner"],
     mutates: true,
@@ -104,14 +100,17 @@ export const financeTools = [
 
   defineTool({
     name: "financeiro_registrar_recebimento",
-    description: "Registra um recebimento (valor parcial ou total) numa entrada do Financeiro. O cliente recebe o recibo por e-mail. Para baixar exatamente a próxima parcela, prefira financeiro_baixar_proxima_parcela.",
+    title: "Registrar recebimento",
+    description: "Registra um recebimento (valor parcial ou total) numa entrada do Financeiro. O cliente recebe o recibo por e-mail e a cobrança do Asaas que deixou de valer é cancelada. Para baixar exatamente a próxima parcela, prefira financeiro_baixar_proxima_parcela.",
     scopes: ["owner"],
     mutates: true,
+    openWorld: true,
     input: object({ lancamento_id: s.id(), valor: s.money(), data: s.date({ description: "Data do recebimento" }), observacoes: s.optional(s.string({ max: 300 })) }),
     summarize: (input) => `Recebimento de ${reais(input.valor)} em ${input.data} no lançamento ${input.lancamento_id}`,
     async run(input) {
       const result = await registerFinancialPayment({ entryId: input.lancamento_id, amountCents: input.valor, paidAt: input.data, notes: input.observacoes });
       if (!result.ok) return { erro: result.error };
+      await cancelStaleChargesSafely(input.lancamento_id);
       refreshFinance(input.lancamento_id);
       return { feito: true, recebimento_id: result.paymentId };
     },
@@ -119,14 +118,17 @@ export const financeTools = [
 
   defineTool({
     name: "financeiro_baixar_proxima_parcela",
-    description: "Marca como paga a próxima parcela em aberto de uma entrada (ou o que falta, se não houver parcelas). O cliente recebe o recibo por e-mail.",
+    title: "Baixar a próxima parcela",
+    description: "Marca como paga a próxima parcela em aberto de uma entrada (ou o que falta, se não houver parcelas). O cliente recebe o recibo por e-mail e a cobrança do Asaas da parcela é cancelada.",
     scopes: ["owner"],
     mutates: true,
+    openWorld: true,
     input: object({ lancamento_id: s.id(), data: s.date({ description: "Data do pagamento" }) }),
     summarize: (input) => `Baixar a próxima parcela do lançamento ${input.lancamento_id} em ${input.data}`,
     async run(input) {
       const result = await payNextInstallment({ entryId: input.lancamento_id, paidAt: input.data });
       if (!result.ok) return { erro: result.error };
+      await cancelStaleChargesSafely(input.lancamento_id);
       refreshFinance(input.lancamento_id);
       return { feito: true, valor: reais(result.amountCents), parcela: result.label };
     },
@@ -134,6 +136,7 @@ export const financeTools = [
 
   defineTool({
     name: "vendas_listar",
+    title: "Listar vendas",
     description: "Lista as vendas (confirmadas, pagas, pendentes e canceladas), mais recentes primeiro, com cliente, valor e situação.",
     scopes: ["owner"],
     mutates: false,
@@ -146,6 +149,7 @@ export const financeTools = [
 
   defineTool({
     name: "vendas_propostas_em_aberto",
+    title: "Propostas em aberto",
     description: "Propostas enviadas ou em rascunho que ainda não viraram venda. Use para achar a proposta (o id) antes de confirmar uma venda.",
     scopes: ["owner"],
     mutates: false,
@@ -158,6 +162,7 @@ export const financeTools = [
 
   defineTool({
     name: "vendas_confirmar_proposta",
+    title: "Confirmar venda de proposta",
     description: "Confirma a venda de uma proposta aceita pelo cliente: a proposta fica aceita, a venda é criada e a entrada a receber aparece no Financeiro.",
     scopes: ["owner"],
     mutates: true,
@@ -173,6 +178,7 @@ export const financeTools = [
 
   defineTool({
     name: "vendas_alterar_situacao",
+    title: "Mudar situação da venda",
     description: "Muda a situação de uma venda. \"paga\" registra a quitação do que falta no Financeiro; \"cancelada\" cancela a entrada a receber.",
     scopes: ["owner"],
     mutates: true,

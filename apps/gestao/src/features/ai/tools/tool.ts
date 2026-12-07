@@ -47,6 +47,16 @@ export type AiTool<I = unknown> = {
   /** Pede um "sim" da pessoa antes de executar (quando a confirmação está ligada). Padrão: igual a `mutates`. */
   confirm?: boolean;
   input: ObjectSchema<I>;
+  /** Nome legível, mostrado pelos clientes MCP (Claude) na lista de ferramentas e nos pedidos de aprovação. */
+  title?: string;
+  /** Só no servidor MCP (conector do Claude): fica fora da Eliza e do WhatsApp, para não pesar em cada mensagem delas. */
+  mcpOnly?: boolean;
+  /** Apaga ou desfaz algo (cancelar, remover, excluir, encerrar): o cliente MCP pode pedir atenção redobrada. */
+  destructive?: boolean;
+  /** Chamar de novo com a mesma entrada não muda mais nada. */
+  idempotent?: boolean;
+  /** Fala com o mundo de fora (e-mail ao cliente, cobrança no Asaas). */
+  openWorld?: boolean;
   /** Resumo em uma linha do que será feito, mostrado ao pedir confirmação. */
   summarize?: (input: I) => string;
   run(input: I, context: ToolContext): Promise<unknown>;
