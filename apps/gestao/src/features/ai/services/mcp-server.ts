@@ -18,13 +18,14 @@ type JsonRpcRequest = { jsonrpc?: string; id?: string | number | null; method?: 
 type JsonRpcResponse = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
 
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "vr-gestao", title: "VR Gestão", version: "1.1.0" };
+const SERVER_INFO = { name: "vr-gestao", title: "VR Gestão", version: "1.2.0" };
 
 const INSTRUCTIONS = [
   "Ferramentas da VR Gestão, o sistema de gestão de Vinicius Riudi: Financeiro (o principal), vendas, propostas, documentos, clientes, agenda, projetos e sistemas monitorados.",
   "Convenções: valores em reais (número, ex.: 1250.5); datas AAAA-MM-DD no fuso de Brasília; meses AAAA-MM. Escopo: empresa ou pessoal.",
   "Financeiro: cada lançamento é uma entrada ou uma saída. Saídas contam como pagas na data do vencimento (uma saída futura é programada). Entradas ficam a receber até registrar recebimentos; podem ter parcelas, quitadas em ordem. Custos fixos são recorrências mensais que geram um lançamento por mês.",
   "Para agir sobre um lançamento, ache o id antes (financeiro_listar_lancamentos ou financeiro_detalhe_lancamento). Para números e comparações use financeiro_resumo e financeiro_relatorio, que somam no banco, em vez de somar listas.",
+  "Agenda: remarque ou edite com agenda_editar (mantém o histórico de remarcação; não cancele e crie de novo) e conclua com agenda_concluir, que aceita vários eventos de uma vez.",
   "Ferramentas que alteram dados executam na hora: diga o que vai fazer e confirme com a pessoa antes de cancelar, excluir, encerrar ou mexer em valores. Recebimentos registrados enviam recibo por e-mail ao cliente.",
 ].join("\n");
 /** Confirmar e cancelar só fazem sentido nas conversas da própria IA. */

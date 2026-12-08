@@ -166,6 +166,62 @@ export async function updateCalendarEvent(id: string, input: NewEvent) {
   return { ok: true as const };
 }
 
+/** Conclui eventos marcados (um ou vários, inclusive esquecidos). Concluídos e cancelados ficam como estão. */
+export async function concludeCalendarEvents(ids: string[]) {
+  const wanted = [...new Set(ids)].slice(0, 30);
+  const events = await prisma.calendarEvent.findMany({ where: { id: { in: wanted } }, orderBy: [{ startsAt: "asc" }, { id: "asc" }], select: { id: true, title: true, startsAt: true, status: true } });
+  const ready = events.filter((event) => event.status === "SCHEDULED");
+  if (ready.length) await prisma.calendarEvent.updateMany({ where: { id: { in: ready.map((event) => event.id) }, status: "SCHEDULED" }, data: { status: "DONE" } });
+  return { done: ready, skipped: events.filter((event) => event.status !== "SCHEDULED"), missing: wanted.filter((id) => !events.some((event) => event.id === id)) };
+}
+
+export type EventChanges = { title?: string; kind?: string; day?: string; start?: string; end?: string; description?: string | null; location?: string | null; clientId?: string | null; reopen?: boolean };
+
+/**
+ * Edição parcial (pela IA): só o que veio muda. Nova data ou novo início mantêm a duração (a menos que venha o fim) e
+ * contam como remarcação, como as setas da semana; voltar ao horário original zera a contagem. Concluído ou cancelado
+ * só muda de horário se for reaberto junto. Conflitos não impedem: voltam como aviso.
+ */
+export async function editCalendarEvent(id: string, changes: EventChanges) {
+  const event = await prisma.calendarEvent.findUnique({ where: { id: id.slice(0, 50) }, select: { id: true, status: true, startsAt: true, endsAt: true, rescheduledFrom: true, contactName: true, contactPhone: true, contactEmail: true } });
+  if (!event) return { ok: false as const, error: "Evento não encontrado." };
+  const title = changes.title?.trim().slice(0, 160);
+  if (changes.title !== undefined && !title) return { ok: false as const, error: "Dê um título ao evento." };
+  if (changes.kind !== undefined && !isEventKind(changes.kind)) return { ok: false as const, error: "Tipo de evento inválido." };
+  const day = changes.day ?? dayKey(event.startsAt);
+  const start = changes.start ?? timeOf(event.startsAt);
+  if (!isDayKey(day) || !isTime(start) || (changes.end !== undefined && !isTime(changes.end))) return { ok: false as const, error: "Use a data AAAA-MM-DD e os horários HH:MM." };
+  const startsAt = atTime(day, start);
+  const endsAt = changes.end ? atTime(day, changes.end) : new Date(startsAt.getTime() + (event.endsAt.getTime() - event.startsAt.getTime()));
+  if (endsAt <= startsAt) return { ok: false as const, error: "O fim precisa ser depois do início." };
+  if (endsAt.getTime() - startsAt.getTime() > MAX_EVENT_MINUTES * 60_000) return { ok: false as const, error: "Um evento dura no máximo 24 horas." };
+  const moved = startsAt.getTime() !== event.startsAt.getTime();
+  const status = changes.reopen ? "SCHEDULED" : event.status;
+  if (moved && status !== "SCHEDULED") return { ok: false as const, error: `O evento está ${event.status === "DONE" ? "concluído" : "cancelado"}. Para mudar o horário, reabra o evento junto.` };
+  if (changes.clientId && !(await prisma.client.findUnique({ where: { id: changes.clientId }, select: { id: true } }))) return { ok: false as const, error: "Cliente não encontrado." };
+  const reschedule = !moved ? {} : event.rescheduledFrom?.getTime() === startsAt.getTime() ? { rescheduledFrom: null, rescheduledCount: 0 } : { rescheduledFrom: event.rescheduledFrom ?? event.startsAt, rescheduledCount: { increment: 1 } };
+  await prisma.calendarEvent.update({
+    where: { id: event.id },
+    data: {
+      ...(title ? { title } : {}),
+      ...(changes.kind ? { kind: changes.kind } : {}),
+      startsAt, endsAt, status, ...reschedule,
+      ...(changes.description !== undefined ? { description: changes.description?.trim().slice(0, 4_000) || null } : {}),
+      ...(changes.location !== undefined ? { location: changes.location?.trim().slice(0, 300) || null } : {}),
+      ...(changes.clientId !== undefined ? { clientId: changes.clientId || null } : {}),
+    },
+  });
+  const conflicts = status === "SCHEDULED" && (moved || changes.end !== undefined || changes.reopen) ? await busyBetween(startsAt, endsAt, event.id) : [];
+  return {
+    ok: true as const,
+    moved: moved ? { from: event.startsAt, to: startsAt } : null,
+    day: dayKey(startsAt), start: timeOf(startsAt), end: timeOf(endsAt),
+    reopened: Boolean(changes.reopen && event.status !== "SCHEDULED"),
+    conflicts: conflicts.map((item) => ({ id: item.id, titulo: item.title, inicio: timeOf(item.startsAt), fim: timeOf(item.endsAt) })),
+    contact: event.contactPhone || event.contactEmail ? { name: event.contactName, phone: event.contactPhone, email: event.contactEmail } : null,
+  };
+}
+
 export type ContactInput = { name?: string | null; email?: string | null };
 
 /**
